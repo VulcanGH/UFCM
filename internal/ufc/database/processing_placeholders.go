@@ -39,6 +39,13 @@ func (r *Repository) FinishPlaceholder(ctx context.Context, task processing.Plac
 	if !retry.IsZero() {
 		due = retry.UTC().Format(placeholderTimeFormat)
 	}
-	_, err := r.db.ExecContext(ctx, `UPDATE ufc_processing_files SET placeholder_due=$1 WHERE job_id=$2 AND source_path=$3`, due, task.JobID, task.Source)
+	if due != "" {
+		_, err := r.db.ExecContext(ctx, `UPDATE ufc_processing_files SET placeholder_due=$1 WHERE job_id=$2 AND source_path=$3`, due, task.JobID, task.Source)
+		return err
+	}
+	_, err := r.db.ExecContext(ctx, `UPDATE ufc_processing_files SET placeholder_due='',
+		plex_due=CASE WHEN plex_state='removing' THEN $1 ELSE plex_due END,
+		plex_state=CASE WHEN plex_state='removing' THEN 'scan_pending' ELSE plex_state END
+		WHERE job_id=$2 AND source_path=$3`, time.Now().UTC().Format(placeholderTimeFormat), task.JobID, task.Source)
 	return err
 }

@@ -11,12 +11,31 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/autobrr/autobrr/internal/ufc/acquisition"
 	"github.com/autobrr/autobrr/internal/ufc/catalogue"
 	"github.com/autobrr/autobrr/internal/ufc/library"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPublishRejectsStagingChangedAfterHash(t *testing.T) {
+	root := t.TempDir()
+	stage := filepath.Join(root, "private.part")
+	final := filepath.Join(root, "Main Card.mkv")
+	require.NoError(t, os.WriteFile(stage, []byte("good"), 0600))
+	hash, verified, err := hashFile(t.Context(), stage)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(stage, []byte("bad!"), 0600))
+	modified := verified.ModTime().Add(time.Minute)
+	require.NoError(t, os.Chtimes(stage, modified, modified))
+
+	job := Job{Files: []JobFile{{Source: "download.mkv"}}}
+	result := (&Service{}).publishStage(t.Context(), job, stage, final, hash, 4, verified)
+	require.Contains(t, result, "Staging file changed after verification")
+	require.NoFileExists(t, final)
+	require.FileExists(t, stage)
+}
 
 type copyRepo struct {
 	previewRepo

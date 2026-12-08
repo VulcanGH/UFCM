@@ -88,6 +88,7 @@ func (r *Repository) migrator() *migrator.Migrator {
 	m.AddFileMigration("18_application_updates.sql")
 	m.AddFileMigration("19_notification_settings.sql")
 	m.AddFileMigration("20_plex_placeholder.sql")
+	m.AddFileMigration("21_plex_handoff.sql")
 	return m
 }
 

@@ -36,13 +36,17 @@ func TestPlexPlaceholderLifecycle(t *testing.T) {
 	data, err := os.ReadFile(name)
 	require.NoError(t, err)
 	require.Equal(t, placeholderVideo, data)
+	require.True(t, ownedDummy(root, title))
 
 	require.Error(t, reconcilePlaceholder(main, settings))
 	require.FileExists(t, name)
 	write(main.Destination, []byte("movie"))
 	settings.PlexPlaceholder = false
+	require.Error(t, reconcilePlaceholderWith(main, settings, func() error { return os.ErrPermission }))
+	require.True(t, ownedDummy(root, title))
 	require.NoError(t, reconcilePlaceholder(main, settings))
 	require.NoFileExists(t, name)
+	require.False(t, ownedDummy(root, title))
 	require.NoFileExists(t, filepath.Join(event, placeholderOwner))
 	require.FileExists(t, filepath.Join(root, main.Destination))
 
@@ -53,6 +57,7 @@ func TestPlexPlaceholderLifecycle(t *testing.T) {
 	require.NoError(t, reconcilePlaceholder(extras, settings))
 	require.NoError(t, os.Remove(name))
 	write(title+"/"+title+plexplaceholder.Suffix, placeholderVideo)
+	require.False(t, ownedDummy(root, title))
 	write(main.Destination, []byte("movie"))
 	require.Error(t, reconcilePlaceholder(main, settings))
 	require.FileExists(t, name)

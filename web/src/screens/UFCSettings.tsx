@@ -15,6 +15,7 @@ import { Section } from "./settings/_components";
 import { UFCOverview } from "./UFC";
 import { UFCQualityChoices } from "./UFCQuality";
 import { UFCLibrarySettings } from "./UFCLibrarySettings";
+import { UFCPlexConnection } from "./UFCPlexConnection";
 import { UFCProcessingSettings } from "./UFCProcessingSettings";
 import { UFCUpdates } from "./UFCUpdates";
 import { UFCCatalogueRecovery } from "./UFCCatalogueRecovery";
@@ -135,6 +136,7 @@ export function UFCSettings() {
   return <section aria-label="UFC Settings" className="text-gray-900 dark:text-gray-100">
     <Section title="Settings" description="Download defaults, metadata refresh and automation settings.">
       <div className="space-y-4 sm:px-2 [&_fieldset]:pt-1 [&_legend]:mb-0 [&_legend+*]:mt-0">
+        <UFCPlexConnection />
         {settings.isPending && <p role="status">Loading component defaults…</p>}
         {settings.error && <p role="alert">Component defaults are unavailable. {settings.error.message}</p>}
         {settings.data && <ComponentDefaults settings={settings.data} />}

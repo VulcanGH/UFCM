@@ -65,7 +65,14 @@ func (s *Service) processPlaceholderTasks(ctx context.Context) {
 			return
 		}
 		var retry time.Time
-		if err := reconcilePlaceholder(task, settings); err != nil {
+		if err := reconcilePlaceholderWith(task, settings, func() error {
+			if s.plex == nil || !s.plex.mapsRoot(task.Root) {
+				return nil
+			}
+			_, err := s.repo.SetPlexState(ctx, PlexFile{PlaceholderTask: task},
+				"removing", s.plex.target, time.Time{}, 0)
+			return err
+		}); err != nil {
 			log.Warn().Err(err).Str("job_id", task.JobID).Msg("Plex placeholder could not be reconciled")
 			retry = now.Add(time.Minute)
 		}
@@ -76,43 +83,21 @@ func (s *Service) processPlaceholderTasks(ctx context.Context) {
 }
 
 func reconcilePlaceholder(task PlaceholderTask, settings *Settings) error {
+	return reconcilePlaceholderWith(task, settings, func() error { return nil })
+}
+
+func reconcilePlaceholderWith(task PlaceholderTask, settings *Settings, beforeRemove func() error) error {
 	main := task.Component == "main_card"
 	if !main && !settings.PlexPlaceholder {
 		return nil
 	}
-	final, ok := jobPath(Job{DestinationRoot: task.Root}, task.Destination)
-	if !ok {
-		return fmt.Errorf("invalid verified media path")
-	}
-	parts := strings.Split(task.Destination, "/")
-	if main && len(parts) != 2 || !main && len(parts) != 3 {
-		return fmt.Errorf("invalid event folder layout")
-	}
-	eventPath := filepath.Join(task.Root, parts[0])
-	for _, path := range []string{task.Root, eventPath, filepath.Dir(final), final} {
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		if cleanupLinked(path, info) {
-			return fmt.Errorf("linked media or event folder")
-		}
-	}
-	event, err := os.OpenRoot(eventPath)
+	event, name, err := openPlaceholderEvent(task)
 	if err != nil {
 		return err
 	}
 	defer event.Close()
-	media, err := event.Lstat(filepath.Join(parts[1:]...))
-	if err != nil {
-		return err
-	}
-	if !media.Mode().IsRegular() || media.Size() != task.Size || media.Size() == 0 {
-		return fmt.Errorf("verified media changed")
-	}
-	name := parts[0] + plexplaceholder.Suffix
 	if main {
-		return removePlaceholder(event, name)
+		return removePlaceholder(event, name, beforeRemove)
 	}
 
 	dir, err := event.Open(".")
@@ -157,6 +142,38 @@ func reconcilePlaceholder(task PlaceholderTask, settings *Settings) error {
 		return err
 	}
 	return event.Link(placeholderOwner, name)
+}
+
+func openPlaceholderEvent(task PlaceholderTask) (*os.Root, string, error) {
+	final, ok := jobPath(Job{DestinationRoot: task.Root}, task.Destination)
+	if !ok {
+		return nil, "", fmt.Errorf("invalid verified media path")
+	}
+	parts := strings.Split(task.Destination, "/")
+	main := task.Component == "main_card"
+	if main && len(parts) != 2 || !main && len(parts) != 3 {
+		return nil, "", fmt.Errorf("invalid event folder layout")
+	}
+	eventPath := filepath.Join(task.Root, parts[0])
+	for _, path := range []string{task.Root, eventPath, filepath.Dir(final), final} {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return nil, "", err
+		}
+		if cleanupLinked(path, info) {
+			return nil, "", fmt.Errorf("linked media or event folder")
+		}
+	}
+	event, err := os.OpenRoot(eventPath)
+	if err != nil {
+		return nil, "", err
+	}
+	media, err := event.Lstat(filepath.Join(parts[1:]...))
+	if err != nil || !media.Mode().IsRegular() || media.Size() != task.Size || media.Size() == 0 {
+		event.Close()
+		return nil, "", fmt.Errorf("verified media unavailable or changed")
+	}
+	return event, parts[0] + plexplaceholder.Suffix, nil
 }
 
 func stagePlaceholder(event *os.Root) error {
@@ -207,7 +224,7 @@ func verifiedPlaceholderOwner(event *os.Root) (os.FileInfo, error) {
 	return owner, nil
 }
 
-func removePlaceholder(event *os.Root, name string) error {
+func removePlaceholder(event *os.Root, name string, beforeRemove func() error) error {
 	owner, err := verifiedPlaceholderOwner(event)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -219,6 +236,13 @@ func removePlaceholder(event *os.Root, name string) error {
 	if err == nil {
 		if !visible.Mode().IsRegular() || !os.SameFile(owner, visible) {
 			return fmt.Errorf("visible placeholder is not owned by UFCM")
+		}
+		if err := beforeRemove(); err != nil {
+			return err
+		}
+		current, err := event.Lstat(name)
+		if err != nil || !current.Mode().IsRegular() || !os.SameFile(visible, current) {
+			return fmt.Errorf("placeholder changed before removal")
 		}
 		if err := event.Remove(name); err != nil {
 			return err

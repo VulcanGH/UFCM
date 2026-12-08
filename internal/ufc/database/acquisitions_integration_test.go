@@ -28,20 +28,25 @@ import (
 )
 
 func TestManualDownloadsBothEngines(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	port := uint32(listener.Addr().(*net.TCPAddr).Port)
-	require.NoError(t, listener.Close())
-	cache, err := os.UserCacheDir()
-	require.NoError(t, err)
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Port(port).Version(embeddedpostgres.V17).Locale("C").Encoding("UTF8").Username("postgres").Password("downloads-test-only").Database("downloads").CachePath(filepath.Join(cache, "ufc-foundation", "archive")).BinariesPath(filepath.Join(cache, "ufc-foundation", "binaries")).RuntimePath(filepath.Join(t.TempDir(), "runtime")))
-	require.NoError(t, pg.Start())
-	t.Cleanup(func() { require.NoError(t, pg.Stop()) })
 	for _, engine := range []string{"sqlite", "postgres"} {
 		t.Run(engine, func(t *testing.T) {
 			ctx := t.Context()
 			dsn := filepath.Join(t.TempDir(), "downloads.db")
 			if engine == "postgres" {
+				listener, err := net.Listen("tcp", "127.0.0.1:0")
+				require.NoError(t, err)
+				port := uint32(listener.Addr().(*net.TCPAddr).Port)
+				require.NoError(t, listener.Close())
+				cache, err := os.UserCacheDir()
+				require.NoError(t, err)
+				pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+					Port(port).Version(embeddedpostgres.V17).Locale("C").Encoding("UTF8").
+					Username("postgres").Password("downloads-test-only").Database("downloads").
+					CachePath(filepath.Join(cache, "ufc-foundation", "archive")).
+					BinariesPath(filepath.Join(cache, "ufc-foundation", "binaries")).
+					RuntimePath(filepath.Join(t.TempDir(), "runtime")))
+				require.NoError(t, pg.Start())
+				t.Cleanup(func() { require.NoError(t, pg.Stop()) })
 				dsn = fmt.Sprintf("postgres://postgres:downloads-test-only@127.0.0.1:%d/downloads?sslmode=disable", port)
 			}
 			appDB, err := upstream.NewDB(&domain.Config{DatabaseType: engine, DatabaseDSN: dsn, DatabaseAutoMigrate: true}, zerolog.Nop())
@@ -239,7 +244,24 @@ func TestManualDownloadsBothEngines(t *testing.T) {
 				pendingPlaceholders, err = repo.PendingPlaceholders(ctx, retryAt)
 				require.NoError(t, err)
 				require.Equal(t, tasks, pendingPlaceholders)
+				plexFile := processing.PlexFile{PlaceholderTask: tasks[0]}
+				saved, err := repo.SetPlexState(ctx, plexFile, "removing", "fixture-target", time.Time{}, 0)
+				require.NoError(t, err)
+				require.True(t, saved)
+				plexDue, err := repo.DuePlexFiles(ctx, retryAt)
+				require.NoError(t, err)
+				require.Empty(t, plexDue)
 				require.NoError(t, repo.FinishPlaceholder(ctx, tasks[0], time.Time{}))
+				plexDue, err = repo.DuePlexFiles(ctx, retryAt)
+				require.NoError(t, err)
+				plexFile.EventID, plexFile.State, plexFile.Target = claimed.EventID, "scan_pending", "fixture-target"
+				require.Equal(t, []processing.PlexFile{plexFile}, plexDue)
+				saved, err = repo.SetPlexState(ctx, plexFile, "scanning", plexFile.Target, retryAt, 0)
+				require.NoError(t, err)
+				require.True(t, saved)
+				saved, err = repo.SetPlexState(ctx, plexFile, "trash_pending", plexFile.Target, retryAt, 0)
+				require.NoError(t, err)
+				require.False(t, saved)
 				completed, err := repo.ProcessingJob(t.Context(), job.ID)
 				require.NoError(t, err)
 				require.Equal(t, "completed", completed.State)

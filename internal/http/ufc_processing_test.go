@@ -35,6 +35,15 @@ func (processingSettingsStub) Job(context.Context, string) (processing.Job, erro
 func (processingSettingsStub) Jobs(context.Context) ([]processing.Job, error) {
 	return []processing.Job{}, nil
 }
+func (processingSettingsStub) PlexStatuses(context.Context) (map[string]processing.PlexStatus, error) {
+	return map[string]processing.PlexStatus{}, nil
+}
+func (processingSettingsStub) PlexConnection(context.Context) processing.PlexConnection {
+	return processing.PlexConnection{Connected: true, Message: "Plex accepted the token."}
+}
+func (processingSettingsStub) QueuePlexAction(context.Context, string, string) error {
+	return nil
+}
 func (processingSettingsStub) Review(context.Context, string) (processing.ReviewOptions, error) {
 	return processing.ReviewOptions{}, nil
 }
@@ -68,6 +77,13 @@ func TestProcessingSettingsScope(t *testing.T) {
 		require.Equal(t, tc.code, serveWithToken(router, "GET", "/ufc/processing/settings", tc.token, "").Code)
 	}
 	require.Equal(t, 200, serveWithToken(router, "GET", "/ufc/processing/categories/1", "ufc-read", "").Code)
+	require.Equal(t, 200, serveWithToken(router, "GET", "/ufc/processing/plex", "ufc-read", "").Code)
+	plex := serveWithToken(router, "GET", "/ufc/processing/plex/connection", "ufc-read", "")
+	require.Equal(t, 200, plex.Code)
+	require.JSONEq(t, `{"connected":true,"message":"Plex accepted the token."}`, plex.Body.String())
+	require.Equal(t, "no-store", plex.Header().Get("Cache-Control"))
+	require.Equal(t, 403, serveWithToken(router, "GET", "/ufc/processing/plex/connection", "config-read", "").Code)
+	require.Equal(t, 403, serveWithToken(router, "POST", "/ufc/processing/plex/event", "ufc-write", `{"action":"trash"}`).Code)
 	require.Equal(t, 403, serveWithToken(router, "GET", "/ufc/processing/categories/1", "config-read", "").Code)
 	require.Equal(t, 403, serveWithToken(router, "PUT", "/ufc/processing/settings", "ufc-read", `{}`).Code)
 	require.Equal(t, 403, serveWithToken(router, "PUT", "/ufc/processing/settings", "ufc-write", `{}`).Code)

@@ -16,6 +16,8 @@ import { UFCNewEvent } from "./UFCNewEvent";
 import { UFCEventSearch } from "./UFCEventSearch";
 import { UFCCoverage } from "./UFCCoverage";
 import { compactButton } from "./UFCCompact";
+import { UFCPlexStatus } from "./UFCPlexStatus";
+import { useUFCPlexStatuses } from "../hooks/useUFCPlexStatuses";
 
 function aliasLabel(alias: UFCEventAlias): string {
   const prefix: Record<string, string> = {
@@ -27,6 +29,7 @@ function aliasLabel(alias: UFCEventAlias): string {
 }
 
 function EventGroup({ title, events, empty, onEdit, onSearch }: { title: string; events: UFCEventSummary[]; empty: string; onEdit: (id: string) => void; onSearch: (id: string) => void }) {
+  const plex = useUFCPlexStatuses();
   return (
     <section aria-label={title} className="space-y-3">
       {events.length === 0 ? <p className="text-gray-600 dark:text-gray-400">{empty}</p> : (
@@ -44,6 +47,9 @@ function EventGroup({ title, events, empty, onEdit, onSearch }: { title: string;
                 </div>
                 <p className="text-xs leading-tight text-gray-500 dark:text-gray-400">Aliases: {aliases.length ? aliases.join(" · ") : "None recorded"}</p>
                 <div className="pt-2"><UFCCoverage id={event.id} /></div>
+                {plex.data?.[event.id] && <div className="flex flex-wrap items-center gap-2 pt-2">
+                  <UFCPlexStatus eventID={event.id} status={plex.data[event.id]} controls />
+                </div>}
                 </div>
                 <div className="flex shrink-0 flex-wrap justify-end gap-1.5">
                   <button type="button" onClick={() => onEdit(event.id)} aria-label={`Edit ${event.name}`} className={compactButton}>Edit</button>

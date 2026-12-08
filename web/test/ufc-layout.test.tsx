@@ -15,6 +15,7 @@ test("UFC sidebar switches between Events and Settings with existing status", as
   vi.spyOn(APIClient.ufc, "events").mockResolvedValue({ upcoming: [], recent_completed: [] });
   vi.spyOn(APIClient.ufc, "catalogueStatus").mockResolvedValue({ running: false, interrupted: false, last_success: null, last_error: "", report: { diagnostics: [], diagnostics_omitted: 0 } });
   vi.spyOn(APIClient.ufc, "status").mockResolvedValue({ product_slug: "ufc-manager", product_name: "UFC Manager", schema_ready: true, settings_revision: 1, automatic_acquisition_enabled: false, processing_enabled: false });
+  vi.spyOn(APIClient.ufc, "plexConnection").mockResolvedValue({ connected: true, message: "Plex accepted the token." });
   const root = createRootRoute({ component: Outlet });
   const ufc = createRoute({ getParentRoute: () => root, path: "ufc", component: UFCLayout });
   const events = createRoute({ getParentRoute: () => ufc, path: "events", component: UFCEvents });
@@ -29,6 +30,7 @@ test("UFC sidebar switches between Events and Settings with existing status", as
   expect(within(sidebar).getByRole("link", { name: "Upcoming Events" }).getAttribute("aria-current")).toBe("page");
   fireEvent.click(within(sidebar).getByRole("link", { name: "Settings" }));
   await screen.findByText("Application Ready");
+  await within(screen.getByRole("region", { name: "Plex connection" })).findByText("Connected");
   expect(router.state.location.pathname).toBe("/ufc/settings");
   expect(screen.getByRole("group", { name: "Automation Settings" })).toBeTruthy();
   expect(within(sidebar).getByRole("link", { name: "Settings" }).getAttribute("aria-current")).toBe("page");

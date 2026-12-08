@@ -4,7 +4,7 @@ User safety directive, clarified 11 November 2026: processing is copy-only into 
 
 Status: explicit copy jobs, review choices, retry, cancellation and restart reconciliation are implemented. Basic multi-file bundles use the existing matcher and distinct part names; ambiguous bundles pause. Opt-in confirmed-SAB handoff and narrowly guarded source cleanup are implemented; focused milestone sign-off remains pending. See [domain model](DOMAIN_MODEL.md), [ADR 0004](DECISIONS/0004-native-processing.md), and [ADR 0009](DECISIONS/0009-conflicts-and-replacement.md).
 
-SAB reports the exact completed storage path in tracked history. The app removes that path natively after verification; SAB history deletion does not remove completed payload files. Cleanup requires every intended media file to have a durably verified Library copy, then checks the exact job marker, root boundaries and regular-file size/presence before removing all regular files and directories inside that completed folder. Full content hashes are computed during copying, not again during cleanup. A link, special entry, missing or size-changed verified file, or uncertain path leaves the source in place. A reviewed cleanup can be retried by the user after the guards run again; it never reruns the copy.
+SAB reports the exact completed storage path in tracked history. The app removes that path natively after verification; SAB history deletion does not remove completed payload files. Cleanup requires every intended media file to have a durably verified Library copy. It checks the exact job marker and root boundaries and rehashes the published and remaining intended source files before deleting the completed folder. A link, special entry, missing or changed verified file, or uncertain path leaves the source in place. A reviewed cleanup can be retried after the guards run again. The retry only runs source cleanup.
 
 ## Responsibilities and inputs
 
@@ -52,6 +52,27 @@ The [synthetic fixture set](fixtures/processing_naming.json) records numbered, F
 
 With **Automatic Dummy File** enabled in Automation Settings, a verified extras import can publish the bundled placeholder video in an event folder without playable top-level media. UFCM skips the reserved placeholder filename when scanning and importing media. Once the main card is verified and recorded, UFCM can remove only the placeholder backed by its own matching hidden hard link and bundled video content. This is the sole exception for UFCM-created Plex placeholders to the library removal policy. Pending placeholder work is retried independently of the import. Disabling the setting stops creation while allowing owned placeholders to be retired when a main card is imported.
 
+### Plex handoff
+
+Configure these environment variables for the UFCM process and restart it:
+
+| Variable | Value |
+| --- | --- |
+| `UFCM_PLEX_URL` | Plex Media Server base URL, such as `http://127.0.0.1:32400` for a local server |
+| `UFCM_PLEX_SECTION` | Numeric ID of the Plex movie library |
+| `UFCM_PLEX_LOCAL_ROOT` | Absolute path to that media root as UFCM sees it |
+| `UFCM_PLEX_ROOT` | The same media root as Plex sees it |
+| `UFCM_PLEX_TOKEN` | Explicit server-side token for the selected library and its management APIs. Optional when UFCM can read the local Windows Plex token. |
+| `UFCM_PLEX_AUTO_TRASH` | Optional. Use `true` to queue guarded trash cleanup after an automatic dummy handoff |
+
+For Windows Plex connections to `localhost` or a loopback IP, UFCM can read `PlexOnlineToken` from `HKEY_CURRENT_USER\Software\Plex, Inc.\Plex Media Server`. Run UFCM as the same Windows user as Plex Media Server. An explicit `UFCM_PLEX_TOKEN` takes precedence and is required for other server addresses or platforms. The UI, processing journal and API responses carry only status.
+
+**Manage → Settings** checks the token when the page opens. Use **Check connection** to retest. With no server URL supplied, this check tries the local Plex server at `http://127.0.0.1:32400`.
+
+With the connection configured, UFCM scans the event folder once the verified main card is present and UFCM has removed its own dummy. Use **Scan Plex** for a previous import, or **Retry Plex update** after a failure. **Empty Plex trash** is available after the scan confirms the real main card and the unavailable dummy.
+
+Plex empties trash per library. UFCM requires a movie library with a single mapped location for this action. It checks the section inventory and trash for other unavailable media, and leaves uncertain cases for review. It checks Plex again after requesting the purge. Plex's **Empty trash automatically after every scan** preference stays off for this workflow. If a scan or trash action needs review, the import is still verified in UFCM. Diagnostics are logged with the processing job ID.
+
 ## Conflict policies
 
 Identical content is established by verification, not same filename or size. It can be reconciled as existing coverage without copying. Different content follows the selected policy:
@@ -69,7 +90,7 @@ No policy can overwrite or replace a library file. For keep both, reserve a new 
 1. Resolve allowed roots and validate identity, component coverage, source stability and destination policy. Persist the manifest and acquire a bounded job lease/reservation.
 2. Copy to a job-owned staging path on the destination filesystem. Check cancellation, source identity and size changes. Never expose a partial final filename.
 3. Close/flush writes and verify source/destination byte counts and SHA-256. Record evidence; unstable or mismatched content is not available.
-4. Recheck destination and use publication semantics that cannot replace an unreviewed file. Where the filesystem cannot provide the required no-replace operation, fail safely into review rather than approximating with an unsafe check-then-overwrite.
+4. Recheck the destination and publish with a no-replace hard link. On the uninterrupted copy path, reuse the staged SHA-256 readback after confirming that the published link points to the same file with unchanged size and modification time. Recovery keeps its full readback checks. Filesystems that cannot provide a safe publication operation enter review.
 5. Commit file evidence and coverage in the DB. Multi-file jobs expose partial outcomes; a bundle is complete only for verified coverage.
 6. For an opted-in UFC-owned SAB job only, evaluate cleanup after all intended files have verified copies and durable Library evidence. Bind the action to the exact SAB job and confirm its completed storage is outside library roots. A cleanup failure never triggers another copy.
 7. Emit correlated activity and independently retryable notifications. Notification failure does not undo publication or re-run processing.

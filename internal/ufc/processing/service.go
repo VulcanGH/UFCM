@@ -21,6 +21,9 @@ import (
 type repository interface {
 	PendingPlaceholders(context.Context, time.Time) ([]PlaceholderTask, error)
 	FinishPlaceholder(context.Context, PlaceholderTask, time.Time) error
+	PlexFiles(context.Context, string) ([]PlexFile, error)
+	DuePlexFiles(context.Context, time.Time) ([]PlexFile, error)
+	SetPlexState(context.Context, PlexFile, string, string, time.Time, int) (bool, error)
 	Acquisition(context.Context, string) (acquisition.Job, error)
 	PendingProcessingHandoffs(context.Context) ([]acquisition.Job, error)
 	FinishProcessingHandoff(context.Context, string) (bool, error)
@@ -64,11 +67,12 @@ type Service struct {
 	done        chan struct{}
 	active      map[string]context.CancelFunc
 	cancelled   map[string]bool
+	plex        *plexClient
 }
 
 // New constructs the settings service without accessing roots or starting jobs.
 func New(r repository, d downloaders) *Service {
-	return &Service{repo: r, downloaders: d, wake: make(chan struct{}, 1), active: map[string]context.CancelFunc{}, cancelled: map[string]bool{}}
+	return &Service{repo: r, downloaders: d, wake: make(chan struct{}, 1), active: map[string]context.CancelFunc{}, cancelled: map[string]bool{}, plex: loadPlexClient()}
 }
 
 // CompletedDownload queues only an owned, configured and confidently previewed SAB completion.

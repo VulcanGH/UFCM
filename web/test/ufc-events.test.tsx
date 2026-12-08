@@ -1,12 +1,36 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { APIClient } from "@api/APIClient";
 import type { UFCCatalogueStatus, UFCEventList, UFCEventSummary } from "@app/types/UFC";
 import { UFCEvents } from "@screens/UFCEvents";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+beforeEach(() => { vi.spyOn(APIClient.ufc, "plexStatuses").mockResolvedValue({}); });
+
+test("replaces the dummy tag with Plex status and requires confirmation to empty trash", async () => {
+  vi.spyOn(APIClient.ufc, "events").mockResolvedValue({ upcoming: [event("Plex fixture", "2027-01-30", "event")], recent_completed: [] });
+  vi.spyOn(APIClient.ufc, "catalogueStatus").mockResolvedValue(idle);
+  vi.spyOn(APIClient.ufc, "libraryCoverage").mockResolvedValue({ configured: false, running: false, unavailable: false, review: 0, events: {} });
+  const status = vi.mocked(APIClient.ufc.plexStatuses);
+  status.mockResolvedValue({ event: { dummy_present: true } });
+  const action = vi.spyOn(APIClient.ufc, "queuePlexAction").mockImplementation(async () => {
+    status.mockResolvedValue({ event: { dummy_present: false, state: "trash_pending" } });
+    return { message: "Queued" };
+  });
+  const { client } = renderEvents();
+  await screen.findByText("Dummy file present");
+  status.mockResolvedValue({ event: { dummy_present: false, state: "trash_ready", action: "trash" } });
+  await act(async () => { await client.refetchQueries({ queryKey: ["ufc", "plex-status"] }); });
+  const purge = await screen.findByRole("button", { name: "Empty Plex trash" });
+  expect(screen.queryByText("Dummy file present")).toBeNull();
+  fireEvent.click(purge);
+  expect(action).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Confirm empty trash" }));
+  await screen.findByText("Checking Plex trash");
+  expect(action).toHaveBeenCalledWith("event", "trash");
+});
 
 test("past events loads twenty initially and all history on request", async () => {
   vi.spyOn(APIClient.ufc, "catalogueStatus").mockResolvedValue(idle);

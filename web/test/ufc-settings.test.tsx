@@ -14,11 +14,25 @@ function setup() {
   vi.spyOn(APIClient.ufc,"mainCardTerms").mockResolvedValue([{name:"Defaults",terms:["pre show","press conference"]}]);
   const read = vi.spyOn(APIClient.ufc, "settings").mockResolvedValue(fixture());
   const save = vi.spyOn(APIClient.ufc, "saveSettings").mockImplementation(async edit => ({ ...fixture(), revision: 4, templates: edit.templates }));
+  const plex = vi.spyOn(APIClient.ufc, "plexConnection").mockResolvedValue({ connected: false, message: "Check the Plex server URL and token." });
   vi.spyOn(APIClient.ufc, "status").mockResolvedValue({ product_slug: "ufc-manager", product_name: "UFC Manager", schema_ready: true, settings_revision: 1, automatic_acquisition_enabled: false, processing_enabled: false });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(<QueryClientProvider client={client}><UFCSettings /></QueryClientProvider>);
-  return { read, save };
+  return { read, save, plex };
 }
+
+test("shows Plex connection status and rechecks without saving settings", async () => {
+  const { plex, save } = setup();
+  const card = within(screen.getByRole("region", { name: "Plex connection" }));
+  await card.findByText("Disconnected");
+  expect(card.getByText("Check the Plex server URL and token.")).toBeTruthy();
+  plex.mockResolvedValue({ connected: true, message: "Plex accepted the token." });
+  fireEvent.click(card.getByRole("button", { name: "Check connection" }));
+  await card.findByText("Connected");
+  expect(card.getByRole("status").textContent).toBe("Plex: Connected");
+  expect(plex).toHaveBeenCalledTimes(2);
+  expect(save).not.toHaveBeenCalled();
+});
 
 test("shows both seeded defaults, previews changes and saves with the settings revision", async () => {
   const { save } = setup();

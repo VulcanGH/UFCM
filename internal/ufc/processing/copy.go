@@ -143,6 +143,13 @@ func (s *Service) Start(ctx context.Context) error {
 		defer workers.Done()
 		s.reconcilePlaceholders(workerCtx)
 	}()
+	if s.plex != nil {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			s.reconcilePlex(workerCtx)
+		}()
+	}
 	for range settings.MaxConcurrent {
 		workers.Add(1)
 		go func() {
@@ -339,7 +346,7 @@ func (s *Service) copyOne(ctx context.Context, job Job) string {
 		if err != nil || stagedHash != hash {
 			return "Staging bytes differ from source; manual review required"
 		}
-		return s.publishStage(ctx, job, stage, final, hash, file.Size)
+		return s.publishStage(ctx, job, stage, final, hash, file.Size, nil)
 	} else if !os.IsNotExist(err) {
 		return "Staging path cannot be inspected"
 	}
@@ -392,22 +399,31 @@ func (s *Service) copyOne(ctx context.Context, job Job) string {
 	if err := output.Close(); err != nil {
 		return "Staging close failed; staging file retained"
 	}
+	if err := s.repo.SetProcessingProgress(ctx, job.ID, file.Source, copied); err != nil {
+		return "Could not record verification progress; staging file retained"
+	}
 	after, err := input.Stat()
 	if err != nil || !os.SameFile(before, after) || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) || copied != before.Size() {
 		return "Source media changed during copy; staging file retained"
 	}
 	hash := hex.EncodeToString(sourceHash.Sum(nil))
-	stagedHash, _, err := hashFile(ctx, stage)
+	stagedHash, stagedInfo, err := hashFile(ctx, stage)
 	if err != nil || stagedHash != hash {
 		return "Staged copy failed hash verification; staging file retained"
 	}
-	return s.publishStage(ctx, job, stage, final, hash, copied)
+	return s.publishStage(ctx, job, stage, final, hash, copied, stagedInfo)
 }
 
-func (s *Service) publishStage(ctx context.Context, job Job, stage, final, hash string, copied int64) string {
+func (s *Service) publishStage(ctx context.Context, job Job, stage, final, hash string, copied int64, verifiedStage os.FileInfo) string {
 	file := job.Files[0]
 	if ctx.Err() != nil {
 		return "Copy interrupted; staging file retained for review"
+	}
+	if verifiedStage != nil {
+		info, err := os.Lstat(stage)
+		if err != nil || !sameVerifiedFile(verifiedStage, info) || info.Size() != copied {
+			return "Staging file changed after verification; review Library"
+		}
 	}
 	if err := os.Link(stage, final); err != nil {
 		if os.IsExist(err) {
@@ -423,17 +439,36 @@ func (s *Service) publishStage(ctx context.Context, job Job, stage, final, hash 
 	if stageErr != nil || finalErr != nil || !stageInfo.Mode().IsRegular() || !finalInfo.Mode().IsRegular() || !os.SameFile(stageInfo, finalInfo) || !ownedStageName(job.ID, filepath.Base(stage)) {
 		return "Published copy and staging ownership need review"
 	}
+	if verifiedStage != nil && !sameVerifiedFile(verifiedStage, finalInfo) {
+		return "Staging file changed after verification; review Library"
+	}
 	if err := os.Remove(stage); err != nil {
 		return "Copy was published but private staging cleanup failed; review Library"
 	}
-	finalHash, finalInfo, err := hashFile(ctx, final)
-	if err != nil || finalHash != hash || finalInfo.Size() != copied {
-		return "Published copy failed final verification; review Library"
+	if verifiedStage == nil {
+		var finalHash string
+		var err error
+		finalHash, finalInfo, err = hashFile(ctx, final)
+		if err != nil || finalHash != hash || finalInfo.Size() != copied {
+			return "Published copy failed final verification; review Library"
+		}
+	} else {
+		// The published hard link refers to the bytes already read back from staging.
+		info, err := os.Lstat(final)
+		if err != nil || !sameVerifiedFile(verifiedStage, info) || info.Size() != copied {
+			return "Published copy changed after verification; review Library"
+		}
+		finalInfo = info
 	}
 	if err := s.repo.CompleteProcessingJob(ctx, job, copied, finalInfo.ModTime().UTC().Format(time.RFC3339Nano), hash); err != nil {
 		return "Verified copy was published but Library record failed; review before retrying"
 	}
 	return ""
+}
+
+func sameVerifiedFile(before, after os.FileInfo) bool {
+	return after.Mode().IsRegular() && os.SameFile(before, after) &&
+		before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
 }
 
 func ownedStageName(id, name string) bool {

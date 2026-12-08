@@ -23,6 +23,9 @@ type ufcProcessingService interface {
 	Queue(context.Context, string) (processing.Job, error)
 	Job(context.Context, string) (processing.Job, error)
 	Jobs(context.Context) ([]processing.Job, error)
+	PlexStatuses(context.Context) (map[string]processing.PlexStatus, error)
+	PlexConnection(context.Context) processing.PlexConnection
+	QueuePlexAction(context.Context, string, string) error
 	Review(context.Context, string) (processing.ReviewOptions, error)
 	Retry(context.Context, string) (processing.Job, error)
 	RetryCleanup(context.Context, string) (processing.Job, error)
@@ -35,6 +38,32 @@ func (s *Server) ufcProcessingRoutes(r chi.Router, encoder encoder) {
 	if s.ufcProcessingService == nil {
 		return
 	}
+	r.With(requireScope(domain.APIResourceUFC, domain.APIAccessRead)).Get("/processing/plex/connection", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		encoder.StatusResponse(w, http.StatusOK, s.ufcProcessingService.PlexConnection(r.Context()))
+	})
+	r.With(requireScope(domain.APIResourceUFC, domain.APIAccessRead)).Get("/processing/plex", func(w http.ResponseWriter, r *http.Request) {
+		statuses, err := s.ufcProcessingService.PlexStatuses(r.Context())
+		if err != nil {
+			encoder.Error(w, err)
+			return
+		}
+		encoder.StatusResponse(w, http.StatusOK, statuses)
+	})
+	r.With(requireUser).Post("/processing/plex/{eventID}", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Action string `json:"action"`
+		}
+		if err := libraryJSON(w, r, &input); err != nil {
+			encoder.BadRequestErr(w, err)
+			return
+		}
+		if err := s.ufcProcessingService.QueuePlexAction(r.Context(), chi.URLParam(r, "eventID"), input.Action); err != nil {
+			catalogueError(encoder, w, err)
+			return
+		}
+		encoder.StatusResponseMessage(w, http.StatusAccepted, "Plex action queued")
+	})
 	r.With(requireScope(domain.APIResourceUFC, domain.APIAccessRead)).Post("/processing/preview", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			AcquisitionID string `json:"acquisition_id"`

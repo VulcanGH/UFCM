@@ -54,3 +54,14 @@ export interface UFCProcessingReview {
   preferred: "review" | "skip" | "keep_both";
   reason: string;
 }
+
+export interface UFCPlexStatus {
+  dummy_present: boolean;
+  state?: string;
+  action?: "scan" | "trash";
+}
+
+export interface UFCPlexConnection {
+  connected: boolean;
+  message: string;
+}
